@@ -6,14 +6,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import { validate as isUUID } from 'uuid';
 
 import { CreateProductDto } from './dto/create-product.dto';
-import { Product } from './entities/product.entity';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { PaginationDto } from 'src/common/dtos/pagination.dto';
+import { Product, ProductImage } from './entities';
 
 @Injectable()
 export class ProductsService {
@@ -25,27 +25,54 @@ export class ProductsService {
     // Inyectar el repositorio de productos
     @InjectRepository(Product)
     private readonly productRepository: Repository<Product>,
+
+    // Inyectar el repositorio de productos
+    @InjectRepository(ProductImage)
+    private readonly productImageRepository: Repository<ProductImage>,
+
+    // Inyectar el DataSource para manejar transacciones
+    private readonly dataSource: DataSource,
   ) {}
 
   async create(createProductDto: CreateProductDto) {
     try {
-      const product = this.productRepository.create(createProductDto);
+      // Desestructurar para separar las imágenes del resto de los detalles del producto
+      // El primer elemento (images) es un array vacío por defecto
+      // El operador rest (...) agrupa el resto de las propiedades en un objeto llamado productDetails
+      const { images = [], ...productDetails } = createProductDto;
+
+      const product = this.productRepository.create({
+        ...productDetails,
+        // TypeORM infiere que debe crear nuevas instancias de ProductImage
+        images: images.map((image) =>
+          this.productImageRepository.create({ url: image }),
+        ),
+      });
       await this.productRepository.save(product);
 
-      return product;
+      // Se usar el operador spread para devolver el producto junto con las imágenes
+      // Tomando el formato de images
+      return {...product, images};
     } catch (error) {
       this.handleDBExceptions(error);
     }
   }
 
-  findAll(paginationDto: PaginationDto) {
+  async findAll(paginationDto: PaginationDto) {
     try {
       const { limit = 10, offset = 0 } = paginationDto;
 
-      return this.productRepository.find({
+      const products = await this.productRepository.find({
         take: limit,
         skip: offset,
+        relations: { images: true },
       });
+
+      return products.map((product) => ({
+        ...product,
+        images: (product.images ?? []).map((img) => img.url),
+      }));
+
     } catch (error) {
       this.handleDBExceptions(error);
     }
@@ -64,6 +91,7 @@ export class ProductsService {
           title: term.toLowerCase(),
           slug: term.toLowerCase(),
         })
+        .leftJoinAndSelect('prod.images', 'prodImages') // Hacer un join con la tabla de imágenes
         .getOne(); // Esta función devuelve un solo registro de todas las coincidencias
     }
 
@@ -71,28 +99,78 @@ export class ProductsService {
     return product;
   }
 
+
+  async findOnePlain(term: string) {
+    const { images = [], ...rest } = await this.findOne(term);
+    return {...rest, images: images.map(image => image.url)};
+  }
+
+
   async update(id: string, updateProductDto: UpdateProductDto) {
+
+
+    const { images, ...toUpdate } = updateProductDto;
+
     // Buscar el producto por id y cargar los nuevos datos
     // Esto prepara la entidad para ser actualizada
     const product = await this.productRepository.preload({
-      id: id,
-      ...updateProductDto,
+      id,
+      ...toUpdate
     });
 
     if (!product)
       throw new NotFoundException(`Product with id: ${id} not found`);
 
+    // Crear una query runner para manejar la transacción 
+    // Una transacción es un conjunto de operaciones que se ejecutan como una sola unidad
+    // Si una de las operaciones falla, todas las operaciones se revierten
+    // Esto asegura la integridad de los datos
+    const queryRunner = this.dataSource.createQueryRunner();
+    // Nos conectamos a la base de datos
+    await queryRunner.connect();
+    // Iniciamos una transacción
+    await queryRunner.startTransaction();
+
     try {
-      
-      await this.productRepository.save(product);
-      return product;
+      // Si se envían imagenes, significa que deseamos actualizar las imágenes
+      // borrando las antiguas y creando las nuevas
+      if (images) {
+        // Eliminar por id todas las imágenes asociadas al producto
+        // Primer parametro: la entidad a eliminar
+        // Segundo parametro: la condición para eliminar
+        await queryRunner.manager.delete(ProductImage, { product: { id } });
+
+        // Asignar las nuevas imágenes al producto 
+        // Se crean nuevas instancias de ProductImage
+        product.images = images.map((image) => 
+          this.productImageRepository.create({ url: image })
+        );
+      }
+
+      // Guardar el producto usando el query runner
+      // Usamos el manager del query runner para asegurarnos que la operación
+      // se ejecute dentro de la transacción
+      await queryRunner.manager.save(product);
+      // Si todo sale bien, confirmamos la transacción
+      await queryRunner.commitTransaction();
+      // Liberar el query runner
+      await queryRunner.release();
+
+      return this.findOnePlain(id);
 
     } catch (error) {
+      
+      // Si algo sale mal, revertimos la transacción
+      await queryRunner.rollbackTransaction();
+      // Liberar el query runner
+      await queryRunner.release();
+
       this.handleDBExceptions(error);
     }
   }
 
   async remove(id: string) {
+
     const product = await this.findOne(id);
     await this.productRepository.remove(product);
   }
@@ -105,5 +183,20 @@ export class ProductsService {
     throw new InternalServerErrorException(
       'Unexpected error, check server logs',
     );
+  }
+
+  async deleteAllProducts() {
+    const query = this.productRepository.createQueryBuilder('product');
+
+    try {
+      return await query
+        .delete()
+        .where({})
+        .execute();
+
+    } catch (error) {
+      this.handleDBExceptions(error);
+    }
+
   }
 }

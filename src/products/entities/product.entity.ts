@@ -1,13 +1,17 @@
 import {
-  AfterUpdate,
   BeforeInsert,
   BeforeUpdate,
   Column,
   Entity,
+  OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { ProductImage } from './product-image.entity';
 
-@Entity('products')
+@Entity({
+  name: 'products',
+  synchronize: true,
+})
 export class Product {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -42,6 +46,18 @@ export class Product {
   tags: string[];
 
   //images
+  // Como un producto puede tener muchas imágenes, se usa OneToMany
+  // La relación se define en el otro lado (ProductImage)
+  // Un producto puede tener muchas imágenes, pero una imagen pertenece a un solo producto
+  @OneToMany(
+    () => ProductImage, 
+    (productImage) => productImage.product, 
+    {
+      cascade: true, // Si se guarda un producto, se guardan sus imágenes automáticamente
+      eager: true, // Siempre que se consulte un producto, se traerán sus imágenes automáticamente
+    }
+  )
+  images?: ProductImage[];
 
   @BeforeInsert()
   // Antes de insertar el producto en la base de datos, se ejecuta este método
