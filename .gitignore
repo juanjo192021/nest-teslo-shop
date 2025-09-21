@@ -4,6 +4,9 @@
 /build
 
 /postgres
+*.jpg
+*.jpeg
+*.png
 
 # Logs
 logs
