@@ -14,6 +14,7 @@ import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { PaginationDto } from 'src/common/dtos/pagination.dto';
 import { Product, ProductImage } from './entities';
+import { User } from 'src/auth/entities/user.entity';
 
 @Injectable()
 export class ProductsService {
@@ -34,7 +35,7 @@ export class ProductsService {
     private readonly dataSource: DataSource,
   ) {}
 
-  async create(createProductDto: CreateProductDto) {
+  async create(createProductDto: CreateProductDto, user: User) {
     try {
       // Desestructurar para separar las imágenes del resto de los detalles del producto
       // El primer elemento (images) es un array vacío por defecto
@@ -47,6 +48,7 @@ export class ProductsService {
         images: images.map((image) =>
           this.productImageRepository.create({ url: image }),
         ),
+        user, // Usuario que crea el producto
       });
       await this.productRepository.save(product);
 
@@ -106,7 +108,7 @@ export class ProductsService {
   }
 
 
-  async update(id: string, updateProductDto: UpdateProductDto) {
+  async update(id: string, updateProductDto: UpdateProductDto, user: User) {
 
 
     const { images, ...toUpdate } = updateProductDto;
@@ -146,6 +148,8 @@ export class ProductsService {
           this.productImageRepository.create({ url: image })
         );
       }
+
+      product.user = user;
 
       // Guardar el producto usando el query runner
       // Usamos el manager del query runner para asegurarnos que la operación

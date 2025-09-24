@@ -3,10 +3,12 @@ import {
   BeforeUpdate,
   Column,
   Entity,
+  ManyToOne,
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { ProductImage } from './product-image.entity';
+import { User } from 'src/auth/entities/user.entity';
 
 @Entity({
   name: 'products',
@@ -49,15 +51,14 @@ export class Product {
   // Como un producto puede tener muchas imágenes, se usa OneToMany
   // La relación se define en el otro lado (ProductImage)
   // Un producto puede tener muchas imágenes, pero una imagen pertenece a un solo producto
-  @OneToMany(
-    () => ProductImage, 
-    (productImage) => productImage.product, 
-    {
-      cascade: true, // Si se guarda un producto, se guardan sus imágenes automáticamente
-      eager: true, // Siempre que se consulte un producto, se traerán sus imágenes automáticamente
-    }
-  )
+  @OneToMany(() => ProductImage, (productImage) => productImage.product, {
+    cascade: true, // Si se guarda un producto, se guardan sus imágenes automáticamente
+    eager: true, // Siempre que se consulte un producto, se traerán sus imágenes automáticamente
+  })
   images?: ProductImage[];
+
+  @ManyToOne(() => User, (user) => user.product, { eager: true })
+  user: User;
 
   @BeforeInsert()
   // Antes de insertar el producto en la base de datos, se ejecuta este método
